@@ -1,0 +1,3 @@
+# Host-Based Monitoring Agent
+# Python 3.10+ required
+# No external dependencies - uses standard library only

@@ -1,0 +1,62 @@
+{
+  "monitoring": {
+    "paths": [
+      "/etc/crontab",
+      "/etc/cron.d",
+      "/etc/systemd/system",
+      "/usr/lib/systemd/system",
+      "/etc/passwd",
+      "/etc/shadow",
+      "/etc/sudoers",
+      "/etc/ssh/sshd_config"
+    ],
+    "user_autostart": true,
+    "scan_interval_seconds": 300,
+    "persistence": {
+      "scan_user_crontabs": true,
+      "additional_systemd_paths": [],
+      "additional_cron_paths": [],
+      "additional_autostart_paths": []
+    }
+  },
+  "detection": {
+    "enabled_rules": [
+      "R1",
+      "R2",
+      "R3",
+      "R4",
+      "R5",
+      "R6"
+    ]
+  },
+  "logging": {
+    "level": "INFO",
+    "output_file": "monitoring.log",
+    "format": "json"
+  },
+  "baseline": {
+    "storage_path": "baseline.json"
+  },
+  "notifications": {
+    "enabled": false,
+    "alert_on_risk_levels": [
+      "HIGH",
+      "MEDIUM"
+    ],
+    "desktop": {
+      "enabled": false
+    },
+    "email": {
+      "enabled": false,
+      "smtp_server": "smtp.gmail.com",
+      "smtp_port": 587,
+      "smtp_user": "email@gmail.com",
+      "smtp_password": "password",
+      "from_address": "alerts@example.com",
+      "to_addresses": [
+        "admin@example.com"
+      ],
+      "use_tls": true
+    }
+  }
+}

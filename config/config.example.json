@@ -1,0 +1,72 @@
+{
+  "monitoring": {
+    "paths": [
+      "/etc/crontab",
+      "/etc/cron.d",
+      "/etc/systemd/system",
+      "/usr/lib/systemd/system",
+      "/etc/passwd",
+      "/etc/shadow",
+      "/etc/sudoers",
+      "/etc/ssh/sshd_config"
+    ],
+    "user_autostart": true,
+    "scan_interval_seconds": 300,
+    "persistence": {
+      "scan_user_crontabs": true,
+      "additional_systemd_paths": [
+        "/opt/myapp/systemd",
+        "/home/user/.config/systemd/user"
+      ],
+      "additional_cron_paths": [
+        "/var/spool/cron/crontabs",
+        "/opt/custom/cron"
+      ],
+      "additional_autostart_paths": [
+        "/etc/xdg/autostart",
+        "/usr/share/autostart"
+      ]
+    }
+  },
+  "detection": {
+    "enabled_rules": [
+      "R1",
+      "R2",
+      "R3",
+      "R4"
+    ]
+  },
+  "logging": {
+    "level": "INFO",
+    "output_file": "monitoring.log",
+    "format": "json"
+  },
+  "baseline": {
+    "storage_path": "baseline.json"
+  },
+  "notifications": {
+    "enabled": true,
+    "alert_on_risk_levels": [
+      "HIGH",
+      "MEDIUM"
+    ],
+    "desktop": {
+      "enabled": true,
+      "_comment": "Requires notify-send (Linux): sudo apt-get install libnotify-bin"
+    },
+    "email": {
+      "enabled": true,
+      "smtp_server": "smtp.gmail.com",
+      "smtp_port": 587,
+      "smtp_user": "your-email@gmail.com",
+      "smtp_password": "your-gmail-app-password",
+      "_comment": "For Gmail: Enable 2FA and create App Password at https://myaccount.google.com/apppasswords",
+      "from_address": "security-alerts@yourdomain.com",
+      "to_addresses": [
+        "admin@yourdomain.com",
+        "security-team@yourdomain.com"
+      ],
+      "use_tls": true
+    }
+  }
+}
