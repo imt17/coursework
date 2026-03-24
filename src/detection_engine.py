@@ -154,12 +154,25 @@ class DetectionEngine:
         triggered_rules = []
         explanations = []
         
-        # Apply R4 rule (critical config modification)
-        if "R4" in self.enabled_rules:
-            rule_result = self._rule_r4_critical_config_modified(change)
-            if rule_result:
-                triggered_rules.append("R4")
-                explanations.append(rule_result["explanation"])
+        # Apply file-integrity rules (R4, R5)
+        fim_rules = {
+            "R4": self._rule_r4_critical_config_modified,
+            "R5": self._rule_r5_account_manipulation,
+        }
+
+        for rule_id, rule_func in fim_rules.items():
+            if rule_id not in self.enabled_rules:
+                continue
+
+            rule_result = rule_func(change)
+            if not rule_result:
+                continue
+
+            triggered_rules.append(rule_id)
+            explanations.append(rule_result["explanation"])
+
+            # Keep the highest risk level when multiple rules trigger.
+            if self._compare_risk_level(rule_result["risk"], risk_level) > 0:
                 risk_level = rule_result["risk"]
         
         # Only generate alert if rules triggered
