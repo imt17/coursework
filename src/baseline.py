@@ -25,13 +25,15 @@ class BaselineManager:
         self.storage_path = Path(storage_path)
         self._baseline_data: Optional[Dict[str, Any]] = None
         
-    def create_baseline(self, fim_data: Dict[str, Any], persistence_data: Dict[str, Any]) -> bool:
+    def create_baseline(self, fim_data: Dict[str, Any], persistence_data: Dict[str, Any],
+                       runtime_context: Optional[Dict[str, Any]] = None) -> bool:
         """
         Create a new baseline atomically.
         
         Args:
             fim_data: File integrity monitoring data
             persistence_data: Persistence mechanism data
+            runtime_context: Runtime identity metadata used for consistency checks
             
         Returns:
             True if successful, False otherwise
@@ -45,7 +47,8 @@ class BaselineManager:
                 "persistence": persistence_data,
                 "metadata": {
                     "file_count": len(fim_data.get("files", {})),
-                    "persistence_count": len(persistence_data.get("entries", []))
+                    "persistence_count": len(persistence_data.get("entries", [])),
+                    "runtime_context": runtime_context or {}
                 }
             }
             

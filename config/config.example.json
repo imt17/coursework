@@ -33,16 +33,25 @@
       "R1",
       "R2",
       "R3",
-      "R4"
+      "R4",
+      "R5",
+      "R6"
     ]
   },
   "logging": {
     "level": "INFO",
     "output_file": "monitoring.log",
-    "format": "json"
+    "format": "json",
+    "fail_on_write_error": true,
+    "require_absolute_path": true,
+    "secure_open": true
   },
   "baseline": {
     "storage_path": "baseline.json"
+  },
+  "runtime": {
+    "require_same_identity_as_baseline": true,
+    "abort_on_identity_mismatch": true
   },
   "notifications": {
     "enabled": true,

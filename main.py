@@ -5,7 +5,9 @@ Monitoring-only security agent for detecting unauthorized persistence and integr
 """
 
 import argparse
+import getpass
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -29,10 +31,17 @@ class MonitoringAgent:
         Args:
             config_path: Path to configuration file
         """
+        self.config_path = Path(config_path).resolve()
+        if self.config_path.parent.name == "config":
+            self.project_root = self.config_path.parent.parent
+        else:
+            self.project_root = self.config_path.parent
         self.config = self._load_config(config_path)
         
         # Initialize components
-        baseline_path = self.config.get("baseline", {}).get("storage_path", "baseline.json")
+        baseline_path = self._resolve_path(
+            self.config.get("baseline", {}).get("storage_path", "baseline.json")
+        )
         self.baseline_manager = BaselineManager(baseline_path)
         
         monitored_paths = self.config.get("monitoring", {}).get("paths", [])
@@ -58,9 +67,21 @@ class MonitoringAgent:
         enabled_rules = self.config.get("detection", {}).get("enabled_rules", ["R1", "R2", "R3", "R4"])
         self.detection_engine = DetectionEngine(enabled_rules)
         
-        log_file = self.config.get("logging", {}).get("output_file", "monitoring.log")
+        log_file = self._resolve_path(
+            self.config.get("logging", {}).get("output_file", "monitoring.log")
+        )
         log_level = self.config.get("logging", {}).get("level", "INFO")
-        self.logger = EventLogger(log_file, log_level)
+        fail_on_write_error = self.config.get("logging", {}).get("fail_on_write_error", True)
+        require_abs_log_path = self.config.get("logging", {}).get("require_absolute_path", True)
+        secure_log_open = self.config.get("logging", {}).get("secure_open", True)
+
+        self.logger = EventLogger(
+            log_file,
+            log_level,
+            fail_on_write_error=fail_on_write_error,
+            require_absolute_path=require_abs_log_path,
+            secure_open=secure_log_open,
+        )
         
         # Initialize notification manager
         notification_config = self.config.get("notifications", {"enabled": False})
@@ -94,12 +115,61 @@ class MonitoringAgent:
                 "logging": {
                     "level": "INFO",
                     "output_file": "monitoring.log",
-                    "format": "json"
+                    "format": "json",
+                    "fail_on_write_error": True,
+                    "require_absolute_path": True,
+                    "secure_open": True
                 },
                 "baseline": {
                     "storage_path": "baseline.json"
+                },
+                "runtime": {
+                    "require_same_identity_as_baseline": True,
+                    "abort_on_identity_mismatch": True
                 }
             }
+
+    def _resolve_path(self, configured_path: str) -> str:
+        """Resolve configured path against project root and return absolute string path."""
+        path = Path(configured_path)
+        if path.is_absolute():
+            return str(path)
+        return str((self.project_root / path).resolve())
+
+    def _get_runtime_context(self) -> Dict[str, Any]:
+        """Collect process identity context used for baseline consistency checks."""
+        return {
+            "uid": os.getuid(),
+            "euid": os.geteuid(),
+            "username": getpass.getuser(),
+            "home": str(Path.home()),
+            # Extra context is stored for incident triage but is not enforced for mismatch checks.
+            "cwd": str(Path.cwd()),
+            "python_executable": str(Path(sys.executable).resolve()),
+        }
+
+    def _check_runtime_consistency(self, baseline: Dict[str, Any]) -> Optional[str]:
+        """Return mismatch reason if runtime identity differs from baseline context."""
+        baseline_context = baseline.get("metadata", {}).get("runtime_context", {})
+        if not baseline_context:
+            return None
+
+        current_context = self._get_runtime_context()
+        check_keys = ["uid", "euid", "username", "home"]
+        mismatches = []
+
+        for key in check_keys:
+            baseline_value = baseline_context.get(key)
+            current_value = current_context.get(key)
+            if baseline_value is None:
+                continue
+            if baseline_value != current_value:
+                mismatches.append(f"{key}: baseline={baseline_value}, current={current_value}")
+
+        if not mismatches:
+            return None
+
+        return "Runtime identity mismatch with baseline: " + "; ".join(mismatches)
     
     def init_baseline(self) -> bool:
         """
@@ -137,13 +207,27 @@ class MonitoringAgent:
         
         # Create baseline
         print("\n[3/3] Creating baseline...")
-        success = self.baseline_manager.create_baseline(fim_data, persistence_data)
+        runtime_context = self._get_runtime_context()
+        success = self.baseline_manager.create_baseline(
+            fim_data,
+            persistence_data,
+            runtime_context=runtime_context,
+        )
         
         if success:
             print(f"  ✓ Baseline created successfully")
             baseline_info = self.baseline_manager.get_baseline_info()
-            self.logger.log_baseline_created(baseline_info)
-            print(f"\nBaseline stored at: {baseline_info['storage_path']}")
+            if baseline_info:
+                self.logger.log_baseline_created(baseline_info)
+                print(f"\nBaseline stored at: {baseline_info['storage_path']}")
+            else:
+                self.logger.log_event(
+                    "baseline_created",
+                    None,
+                    "New baseline created",
+                    {"storage_path": str(self.baseline_manager.storage_path)},
+                )
+                print(f"\nBaseline stored at: {self.baseline_manager.storage_path}")
             return True
         else:
             print("  ✗ Failed to create baseline")
@@ -167,6 +251,18 @@ class MonitoringAgent:
         if not baseline:
             print("ERROR: Failed to load baseline or baseline integrity check failed.")
             return False
+
+        runtime_policy = self.config.get("runtime", {})
+        require_same_identity = runtime_policy.get("require_same_identity_as_baseline", True)
+        abort_on_mismatch = runtime_policy.get("abort_on_identity_mismatch", True)
+        mismatch_reason = self._check_runtime_consistency(baseline)
+
+        if require_same_identity and mismatch_reason:
+            print(f"ERROR: {mismatch_reason}")
+            print("Hint: Run both 'init-baseline' and 'scan' with the same privilege mode.")
+            if abort_on_mismatch:
+                return False
+            print("Continuing because abort_on_identity_mismatch=false")
         
         print("Starting security scan...")
         scan_start_time = time.time()
@@ -310,6 +406,17 @@ class MonitoringAgent:
         
         enabled_rules = self.config.get("detection", {}).get("enabled_rules", [])
         print(f"  Enabled rules: {', '.join(enabled_rules)}")
+
+        runtime_policy = self.config.get("runtime", {})
+        print("  Runtime identity check: " + (
+            "Enabled" if runtime_policy.get("require_same_identity_as_baseline", True) else "Disabled"
+        ))
+        print("  Runtime mismatch policy: " + (
+            "Abort" if runtime_policy.get("abort_on_identity_mismatch", True) else "Warn and continue"
+        ))
+        print(f"  Config path (resolved): {self.config_path}")
+        print(f"  Baseline path (resolved): {self.baseline_manager.storage_path}")
+        print(f"  Log path (resolved): {self.logger.output_file}")
         
         # Log statistics
         print("\nLog Statistics:")

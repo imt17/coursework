@@ -6,6 +6,7 @@ Provides JSON-formatted logging with event IDs, timestamps, and structured metad
 
 import json
 import os
+import stat
 import uuid
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -25,20 +26,59 @@ class LogLevel(Enum):
 class EventLogger:
     """Structured JSON event logger."""
     
-    def __init__(self, output_file: str, log_level: str = "INFO"):
+    def __init__(self, output_file: str, log_level: str = "INFO",
+                 fail_on_write_error: bool = False,
+                 require_absolute_path: bool = True,
+                 secure_open: bool = True):
         """
         Initialize event logger.
         
         Args:
             output_file: Path to log file
             log_level: Minimum log level (DEBUG, INFO, WARNING, ERROR, CRITICAL)
+            fail_on_write_error: Raise on write failures instead of stderr fallback
+            require_absolute_path: Require absolute output path for safer operation
+            secure_open: Use symlink-safe open and restrictive permissions
         """
         self.output_file = Path(output_file)
         self.log_level = LogLevel[log_level.upper()]
         self.hostname = os.uname().nodename
+        self.fail_on_write_error = fail_on_write_error
+        self.require_absolute_path = require_absolute_path
+        self.secure_open = secure_open
+
+        if self.require_absolute_path and not self.output_file.is_absolute():
+            raise ValueError(f"Logging output_file must be absolute: {self.output_file}")
+
+        self.output_file = self.output_file.resolve()
         
         # Create log file directory if it doesn't exist
         self.output_file.parent.mkdir(parents=True, exist_ok=True)
+
+    def _validate_output_target(self) -> None:
+        """Validate output target and reject symlink-based writes."""
+        if self.output_file.exists():
+            st = os.lstat(self.output_file)
+            if stat.S_ISLNK(st.st_mode):
+                raise RuntimeError(f"Refusing to write logs to symlink: {self.output_file}")
+
+    def _secure_append_json_line(self, log_entry: Dict[str, Any]) -> None:
+        """Append JSON line using secure open flags where supported."""
+        flags = os.O_APPEND | os.O_CREAT | os.O_WRONLY
+        if hasattr(os, "O_CLOEXEC"):
+            flags |= os.O_CLOEXEC
+        if self.secure_open and hasattr(os, "O_NOFOLLOW"):
+            flags |= os.O_NOFOLLOW
+
+        fd = os.open(self.output_file, flags, 0o600)
+        with os.fdopen(fd, 'a', encoding='utf-8') as f:
+            json.dump(log_entry, f)
+            f.write('\n')
+        try:
+            os.chmod(self.output_file, 0o600)
+        except OSError:
+            # Best-effort hardening only
+            pass
     
     def log_event(self, event_type: str, risk_level: Optional[str], 
                   message: str, metadata: Optional[Dict[str, Any]] = None) -> str:
@@ -173,10 +213,11 @@ class EventLogger:
             log_entry: Log entry to write
         """
         try:
-            with open(self.output_file, 'a') as f:
-                json.dump(log_entry, f)
-                f.write('\n')
+            self._validate_output_target()
+            self._secure_append_json_line(log_entry)
         except Exception as e:
+            if self.fail_on_write_error:
+                raise RuntimeError(f"Failed to write log entry: {e}") from e
             # Fallback to stderr if logging fails
             print(f"ERROR: Failed to write log entry: {e}", file=__import__('sys').stderr)
     
